@@ -70,7 +70,9 @@ export function AiRecommendationCard({
                 {title}
               </h2>
               <span className="rounded-md border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/12 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-                AI-tavsiya
+                {recommendation?.model === 'grammarway-diagnostic'
+                  ? 'Smart tahlil'
+                  : 'AI-tavsiya'}
               </span>
             </div>
             {subtitle && (

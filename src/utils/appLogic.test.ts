@@ -259,7 +259,9 @@ test('Book content integrity: 16 units, >= 30 unique questions per unit, valid s
 
 import {
   buildAttemptAiPrompt,
+  buildAttemptLocalRecommendation,
   buildStudentAiPrompt,
+  buildStudentLocalRecommendation,
   collectSavedAttemptRecommendations,
   parseAiRecommendationResponse,
 } from './aiRecommendation';
@@ -428,5 +430,25 @@ test('AI recommendation prompt builder, response parser, and attempt collector w
   });
   assert.equal(studentPrompt.includes('Aziza Karimova'), true);
   assert.equal(studentPrompt.includes('Unit 1'), true);
+
+  const localAttemptRec = buildAttemptLocalRecommendation({
+    studentName: 'Aziza Karimova',
+    unit: unit1,
+    percentage: 97,
+    wrongAnswers: sampleWrong,
+  });
+  assert.equal(localAttemptRec.model, 'grammarway-diagnostic');
+  assert.ok(localAttemptRec.topicsToReview.length >= 1);
+  assert.equal(localAttemptRec.topicsToReview[0].topic, 'State Verbs');
+  assert.equal(localAttemptRec.topicsToReview[0].unitId, 1);
+
+  const localStudentRec = buildStudentLocalRecommendation({
+    student: studentWithRec,
+    mistakes: sampleWrong,
+    units: UNITS,
+  });
+  assert.equal(localStudentRec.model, 'grammarway-diagnostic');
+  assert.ok(localStudentRec.summary.includes('Aziza Karimova'));
+  assert.equal(localStudentRec.topicsToReview[0].unitId, 1);
 });
 

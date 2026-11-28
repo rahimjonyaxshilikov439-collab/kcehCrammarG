@@ -1,3 +1,4 @@
+import { UNITS } from '../data/units';
 import type {
   AiStudyRecommendation,
   CheatEvent,
@@ -6,6 +7,11 @@ import type {
   Student,
   TestAttempt,
 } from '../types';
+import {
+  buildAttemptLocalRecommendation,
+  buildStudentLocalRecommendation,
+} from '../utils/aiRecommendation';
+import { buildMistakeBank } from '../utils/scoring';
 import {
   findExistingStudent,
   formatDisplayName,
@@ -475,6 +481,22 @@ export async function requestAttemptAiRecommendation(
   attemptId: string,
   forceRefresh = false
 ): Promise<AiRecommendationResult> {
+  const localBefore = readLocalDb();
+  const localStudent = localBefore.students.find((s) => s.id === studentId);
+  const localAttempt = localStudent?.attempts.find((a) => a.id === attemptId);
+
+  if (localAttempt && localAttempt.wrongAnswers.length === 0) {
+    return { ok: true, noMistakes: true, student: localStudent };
+  }
+
+  if (!forceRefresh && localAttempt?.aiRecommendation) {
+    return {
+      ok: true,
+      recommendation: localAttempt.aiRecommendation,
+      student: localStudent,
+    };
+  }
+
   const res = await fetchApiJson<{
     recommendation?: AiStudyRecommendation;
     student?: Student;
@@ -484,29 +506,75 @@ export async function requestAttemptAiRecommendation(
     '/api/ai/recommend-attempt',
     {
       method: 'POST',
-      body: JSON.stringify({ studentId, attemptId, forceRefresh }),
+      body: JSON.stringify({
+        studentId,
+        attemptId,
+        forceRefresh,
+        attemptPayload: localAttempt
+          ? {
+              studentName: localStudent?.fullName || 'Oʻquvchi',
+              unitId: localAttempt.unitId,
+              percentage: localAttempt.percentage,
+              wrongAnswers: localAttempt.wrongAnswers,
+            }
+          : undefined,
+      }),
     },
     25000
   );
 
-  if (res.networkUnavailable) {
-    return {
-      ok: false,
-      networkUnavailable: true,
-      error:
-        'AI tahlil xizmati hozircha server bilan bogʻlana olmadi (static rejimda yoki tarmoq uzilgan).',
-    };
-  }
-
   if (res.ok && res.data) {
+    if (res.data.noMistakes) {
+      return {
+        ok: true,
+        noMistakes: true,
+        student: res.data.student ?? localStudent,
+      };
+    }
+
     if (res.data.student) {
       mirrorStudentLocally(res.data.student);
+      return {
+        ok: true,
+        recommendation: res.data.recommendation,
+        student: res.data.student,
+      };
     }
+
+    if (res.data.recommendation) {
+      const local = readLocalDb();
+      const stu = local.students.find((s) => s.id === studentId);
+      const att = stu?.attempts.find((a) => a.id === attemptId);
+      if (stu && att) {
+        att.aiRecommendation = res.data.recommendation;
+        writeLocalDb(local);
+      }
+      return {
+        ok: true,
+        recommendation: res.data.recommendation,
+        student: stu ?? localStudent,
+      };
+    }
+  }
+
+  // Always-on static / offline / missing-key Grammarway diagnostic fallback
+  const local = readLocalDb();
+  const stu = local.students.find((s) => s.id === studentId);
+  const att = stu?.attempts.find((a) => a.id === attemptId);
+  if (stu && att && att.wrongAnswers.length > 0) {
+    const unit = UNITS.find((u) => u.id === att.unitId) ?? UNITS[0];
+    const fallbackRec = buildAttemptLocalRecommendation({
+      studentName: stu.fullName,
+      unit,
+      percentage: att.percentage,
+      wrongAnswers: att.wrongAnswers,
+    });
+    att.aiRecommendation = fallbackRec;
+    writeLocalDb(local);
     return {
       ok: true,
-      recommendation: res.data.recommendation,
-      student: res.data.student,
-      noMistakes: Boolean(res.data.noMistakes),
+      recommendation: fallbackRec,
+      student: stu,
     };
   }
 
@@ -520,6 +588,22 @@ export async function requestStudentAiRecommendation(
   studentId: string,
   forceRefresh = false
 ): Promise<AiRecommendationResult> {
+  const localBefore = readLocalDb();
+  const localStudent = localBefore.students.find((s) => s.id === studentId);
+  const localMistakes = localStudent ? buildMistakeBank(localStudent.attempts) : [];
+
+  if (localStudent && localMistakes.length === 0) {
+    return { ok: true, noMistakes: true, student: localStudent };
+  }
+
+  if (!forceRefresh && localStudent?.aiProfileSummary) {
+    return {
+      ok: true,
+      recommendation: localStudent.aiProfileSummary,
+      student: localStudent,
+    };
+  }
+
   const res = await fetchApiJson<{
     recommendation?: AiStudyRecommendation;
     student?: Student;
@@ -529,29 +613,68 @@ export async function requestStudentAiRecommendation(
     '/api/ai/recommend-student',
     {
       method: 'POST',
-      body: JSON.stringify({ studentId, forceRefresh }),
+      body: JSON.stringify({
+        studentId,
+        forceRefresh,
+        studentPayload: localStudent,
+        mistakesPayload: localMistakes,
+      }),
     },
     25000
   );
 
-  if (res.networkUnavailable) {
-    return {
-      ok: false,
-      networkUnavailable: true,
-      error:
-        'AI tahlil xizmati hozircha server bilan bogʻlana olmadi (static rejimda yoki tarmoq uzilgan).',
-    };
-  }
-
   if (res.ok && res.data) {
+    if (res.data.noMistakes) {
+      return {
+        ok: true,
+        noMistakes: true,
+        student: res.data.student ?? localStudent,
+      };
+    }
+
     if (res.data.student) {
       mirrorStudentLocally(res.data.student);
+      return {
+        ok: true,
+        recommendation: res.data.recommendation,
+        student: res.data.student,
+      };
     }
+
+    if (res.data.recommendation) {
+      const local = readLocalDb();
+      const stu = local.students.find((s) => s.id === studentId);
+      if (stu) {
+        stu.aiProfileSummary = res.data.recommendation;
+        writeLocalDb(local);
+      }
+      return {
+        ok: true,
+        recommendation: res.data.recommendation,
+        student: stu ?? localStudent,
+      };
+    }
+  }
+
+  // Always-on static / offline / missing-key Grammarway diagnostic fallback
+  const local = readLocalDb();
+  const stu = local.students.find((s) => s.id === studentId);
+  if (stu) {
+    const mistakes = buildMistakeBank(stu.attempts);
+    if (mistakes.length === 0) {
+      return { ok: true, noMistakes: true, student: stu };
+    }
+    const fallbackRec = buildStudentLocalRecommendation({
+      student: stu,
+      mistakes,
+      units: UNITS,
+    });
+    stu.aiProfileSummary = fallbackRec;
+    writeLocalDb(local);
     return {
       ok: true,
-      recommendation: res.data.recommendation,
-      student: res.data.student,
-      noMistakes: Boolean(res.data.noMistakes),
+      recommendation: fallbackRec,
+      student: stu,
     };
   }
 
