@@ -544,6 +544,13 @@ async function startServer() {
     }
   });
 
+  app.get('/google30119a592cd7f234.html', (_req, res) => {
+    res
+      .status(200)
+      .type('text/html; charset=utf-8')
+      .send('google-site-verification: google30119a592cd7f234.html');
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
