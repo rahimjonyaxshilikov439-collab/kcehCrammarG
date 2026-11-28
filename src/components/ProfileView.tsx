@@ -1,19 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  Award,
+  Check,
   CheckCircle2,
   Dumbbell,
   Eye,
   EyeOff,
   History,
+  Pencil,
   TrendingDown,
   TrendingUp,
   X,
   XCircle,
 } from 'lucide-react';
 import { UNITS } from '../data/units';
-import type { Student, WrongAnswerDetail } from '../types';
+import { updateStudentClassCode } from '../services/storage';
+import type { ClassCode, Student, WrongAnswerDetail } from '../types';
 import { formatDurationUz, shuffleArray } from '../utils/quizEngine';
 import {
   buildMistakeBank,
@@ -24,6 +26,7 @@ import {
   getAttemptDelta,
   LEVEL_THRESHOLDS,
 } from '../utils/scoring';
+import { ClassSelector } from './ClassSelector';
 import { GrowthChart } from './GrowthChart';
 
 interface ProfileViewProps {
@@ -31,6 +34,7 @@ interface ProfileViewProps {
   returningBanner: boolean;
   onDismissBanner: () => void;
   onGoToUnits: () => void;
+  onClassUpdated?: (updatedStudent: Student) => void;
 }
 
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
@@ -41,11 +45,23 @@ interface DrillItem {
   shuffledCorrectIndex: number;
 }
 
+function getTierStyle(level: number, reached: boolean) {
+  if (!reached) {
+    return 'border-slate-200 dark:border-white/[0.07] bg-slate-50 dark:bg-[#090E1A]/60 text-slate-400 dark:text-slate-500';
+  }
+  if (level === 1) return 'border-sky-300 dark:border-sky-500/35 bg-sky-50 dark:bg-sky-500/12 text-sky-700 dark:text-sky-300';
+  if (level === 2) return 'border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
+  if (level === 3) return 'border-indigo-300 dark:border-indigo-500/35 bg-indigo-50 dark:bg-indigo-500/12 text-indigo-700 dark:text-indigo-300';
+  if (level === 4) return 'border-violet-300 dark:border-violet-500/35 bg-violet-50 dark:bg-violet-500/12 text-violet-700 dark:text-violet-300';
+  return 'border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/12 text-amber-700 dark:text-amber-300';
+}
+
 export function ProfileView({
   student,
   returningBanner,
   onDismissBanner,
   onGoToUnits,
+  onClassUpdated,
 }: ProfileViewProps) {
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [drillOpen, setDrillOpen] = useState(false);
@@ -53,6 +69,41 @@ export function ProfileView({
   const [drillIndex, setDrillIndex] = useState(0);
   const [drillSelected, setDrillSelected] = useState<number | null>(null);
   const [drillCorrectCount, setDrillCorrectCount] = useState(0);
+  const [emblemFailed, setEmblemFailed] = useState(false);
+
+  const [editingClass, setEditingClass] = useState(false);
+  const [draftClassCode, setDraftClassCode] = useState<ClassCode>(student.classCode);
+  const [savingClass, setSavingClass] = useState(false);
+  const [classSaveError, setClassSaveError] = useState<string | null>(null);
+  const [classSavedMsg, setClassSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftClassCode(student.classCode);
+    setEditingClass(false);
+    setClassSaveError(null);
+  }, [student.id, student.classCode]);
+
+  const handleSaveClassCode = async () => {
+    if (draftClassCode === student.classCode) {
+      setEditingClass(false);
+      return;
+    }
+    setSavingClass(true);
+    setClassSaveError(null);
+    setClassSavedMsg(null);
+    try {
+      const res = await updateStudentClassCode(student.id, draftClassCode);
+      if (res.ok && res.student) {
+        onClassUpdated?.(res.student);
+        setEditingClass(false);
+        setClassSavedMsg(`Sinfingiz ${res.student.classCode}-sinfga almashtirildi.`);
+      } else {
+        setClassSaveError(res.error ?? 'Sinfni almashtirib boʻlmadi.');
+      }
+    } finally {
+      setSavingClass(false);
+    }
+  };
 
   const totalScore = useMemo(
     () => calculateStudentTotalScore(student.attempts),
@@ -121,7 +172,7 @@ export function ProfileView({
       {returningBanner && (
         <div
           role="status"
-          className="flex items-center justify-between gap-4 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-5 py-3.5 text-sm text-emerald-900 dark:text-emerald-100"
+          className="flex items-center justify-between gap-4 rounded-2xl border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/12 px-5 py-3.5 text-sm text-emerald-900 dark:text-emerald-100"
         >
           <div className="flex items-center gap-2.5 font-medium">
             <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -131,7 +182,7 @@ export function ProfileView({
             type="button"
             onClick={onDismissBanner}
             aria-label="Xabarni yopish"
-            className="rounded-lg p-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+            className="rounded-lg p-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-white/[0.08]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -140,10 +191,25 @@ export function ProfileView({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-            Shaxsiy profil · {student.classCode}-sinf
-          </p>
-          <h1 className="mt-0.5 font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-50">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+              Shaxsiy profil · {student.classCode}-sinf
+            </p>
+            <button
+              type="button"
+              data-testid="toggle-class-editor"
+              onClick={() => {
+                setDraftClassCode(student.classCode);
+                setClassSaveError(null);
+                setEditingClass((prev) => !prev);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50 dark:bg-indigo-500/12 px-2.5 py-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors"
+            >
+              <Pencil className="h-3 w-3" />
+              <span>{editingClass ? 'Yopish' : 'Sinfni almashtirish'}</span>
+            </button>
+          </div>
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-50">
             {student.fullName}
           </h1>
         </div>
@@ -151,23 +217,95 @@ export function ProfileView({
         <button
           type="button"
           onClick={onGoToUnits}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Unitlar menyusiga oʻtish</span>
         </button>
       </div>
 
+      {classSavedMsg && !editingClass && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/12 px-4 py-3 text-xs sm:text-sm text-emerald-900 dark:text-emerald-100"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{classSavedMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setClassSavedMsg(null)}
+            aria-label="Xabarni yopish"
+            className="rounded-lg p-1 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-white/[0.08]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {editingClass && (
+        <section
+          data-testid="profile-class-editor"
+          className="rounded-2xl satin-card p-5 sm:p-6 space-y-4"
+        >
+          <ClassSelector
+            value={draftClassCode}
+            onChange={setDraftClassCode}
+            disabled={savingClass}
+            label="Yangi sinfni tanlang"
+          />
+
+          {classSaveError && (
+            <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+              {classSaveError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={savingClass}
+              onClick={() => {
+                setDraftClassCode(student.classCode);
+                setClassSaveError(null);
+                setEditingClass(false);
+              }}
+              className="rounded-xl border border-slate-200 dark:border-white/[0.1] px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06]"
+            >
+              Bekor qilish
+            </button>
+            <button
+              type="button"
+              disabled={savingClass || draftClassCode === student.classCode}
+              onClick={() => void handleSaveClassCode()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#5B4DF7] to-indigo-600 hover:from-[#6A5DFB] hover:to-indigo-500 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm disabled:opacity-55 transition-all"
+            >
+              <Check className="h-4 w-4" />
+              <span>{savingClass ? 'Saqlanmoqda...' : 'Sinfni saqlash'}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* 5-Tier Level System & Summary Stats */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-5">
+        <div className="lg:col-span-6 rounded-2xl satin-card p-6 space-y-5">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-400">
-                <Award className="h-6 w-6" />
+            <div className="flex items-center gap-3.5">
+              <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-amber-500/30 bg-gradient-to-br from-[#10182C] to-[#1A2236]">
+                {!emblemFailed && (
+                  <img
+                    src="/src/assets/images/rank_mastery_emblem_1795782790187.jpg"
+                    alt="Oʻquvchi daraja medalyoni"
+                    referrerPolicy="no-referrer"
+                    onError={() => setEmblemFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                )}
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <p className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
                   Daraja tizimi
                 </p>
                 <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
@@ -193,25 +331,24 @@ export function ProfileView({
                 {levelInfo.progressPercent}%
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.08]">
               <div
-                className="h-full rounded-full bg-sky-600 transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-sky-500 via-violet-500 to-amber-400 transition-all duration-300"
                 style={{ width: `${levelInfo.progressPercent}%` }}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-slate-100 dark:border-white/[0.07]">
             {LEVEL_THRESHOLDS.map((tier) => {
               const reached = totalScore >= tier.minPoints;
               return (
                 <div
                   key={tier.level}
-                  className={`rounded-lg border px-2 py-1.5 text-center ${
+                  className={`rounded-lg border px-2 py-1.5 text-center ${getTierStyle(
+                    tier.level,
                     reached
-                      ? 'border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 text-slate-400 dark:text-slate-500'
-                  }`}
+                  )}`}
                 >
                   <div className="text-[11px] font-bold tabular-nums">Daraja {tier.level}</div>
                   <div className="text-[10px] tabular-nums">{tier.minPoints}+</div>
@@ -222,39 +359,39 @@ export function ProfileView({
         </div>
 
         <div className="lg:col-span-6 grid grid-cols-2 gap-4">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+          <div className="rounded-2xl satin-card p-5">
             <div className="text-xs text-slate-500 dark:text-slate-400">Umumiy ball (eng yuqori)</div>
             <div className="mt-2 font-display text-3xl font-bold text-sky-600 dark:text-sky-400 tabular-nums">
               {totalScore}
             </div>
-            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Har bir unitning eng yaxshi natijasi qoʻshiladi
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+          <div className="rounded-2xl satin-card p-5">
             <div className="text-xs text-slate-500 dark:text-slate-400">Bajarilgan unitlar</div>
-            <div className="mt-2 font-display text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+            <div className="mt-2 font-display text-3xl font-bold text-violet-600 dark:text-violet-400 tabular-nums">
               {completedCount} / {UNITS.length}
             </div>
-            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {Math.round((completedCount / UNITS.length) * 100)}% qamrov
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+          <div className="rounded-2xl satin-card p-5">
             <div className="text-xs text-slate-500 dark:text-slate-400">Oʻrtacha foiz</div>
             <div className="mt-2 font-display text-3xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
               {avgPct}%
             </div>
-            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Ishlangan unitlar boʻyicha
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm">
+          <div className="rounded-2xl satin-card p-5">
             <div className="text-xs text-slate-500 dark:text-slate-400">Jami urinishlar</div>
-            <div className="mt-2 font-display text-3xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+            <div className="mt-2 font-display text-3xl font-bold text-amber-600 dark:text-amber-400 tabular-nums">
               {student.attempts.length}
             </div>
-            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Xatolar banki: {mistakeBank.length} ta savol
             </p>
           </div>
@@ -262,7 +399,7 @@ export function ProfileView({
       </section>
 
       {/* SVG Growth Chart */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+      <section className="rounded-2xl satin-card p-6 space-y-4">
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
             Natijalar oʻsish grafigi
@@ -277,7 +414,7 @@ export function ProfileView({
       {/* Attempt History & Mistake Bank */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Attempt History */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+        <section className="lg:col-span-5 rounded-2xl satin-card p-6 space-y-4">
           <div className="flex items-center gap-2">
             <History className="h-5 w-5 text-sky-600 dark:text-sky-400" />
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -297,7 +434,7 @@ export function ProfileView({
                 return (
                   <div
                     key={att.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-3.5 space-y-1.5"
+                    className="rounded-xl satin-subcard p-3.5 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -340,7 +477,7 @@ export function ProfileView({
         </section>
 
         {/* Mistake Bank + Mistake Drill */}
-        <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm space-y-4">
+        <section className="lg:col-span-7 rounded-2xl satin-card p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -355,7 +492,7 @@ export function ProfileView({
               <button
                 type="button"
                 onClick={startMistakeDrill}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors"
               >
                 <Dumbbell className="h-4 w-4" />
                 <span>Xatolar ustida mashq</span>
@@ -364,7 +501,7 @@ export function ProfileView({
           </div>
 
           {mistakeBank.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] p-8 text-center text-sm text-slate-500 dark:text-slate-400">
               Hozircha Xatolar bankida savol yoʻq.
             </div>
           ) : (
@@ -374,7 +511,7 @@ export function ProfileView({
                 return (
                   <div
                     key={item.questionId}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 space-y-2.5"
+                    className="rounded-xl satin-subcard p-4 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="space-y-1">
@@ -388,7 +525,7 @@ export function ProfileView({
                       <button
                         type="button"
                         onClick={() => toggleReveal(item.questionId)}
-                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                        className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#10182B] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#17233D] transition-colors"
                       >
                         {isRevealed ? (
                           <>
@@ -405,7 +542,7 @@ export function ProfileView({
                     </div>
 
                     {isRevealed && (
-                      <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 text-xs space-y-1">
+                      <div className="rounded-lg border border-emerald-200 dark:border-emerald-500/25 bg-emerald-50/70 dark:bg-emerald-500/10 p-3 text-xs space-y-1">
                         <p className="font-semibold text-emerald-800 dark:text-emerald-200">
                           Toʻgʻri javob: {item.options[item.correctIndex]}
                         </p>
@@ -425,13 +562,13 @@ export function ProfileView({
       {/* Interactive Mistake Drill Modal */}
       {drillOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Xatolar ustida mashq"
         >
-          <div className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-5">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="w-full max-w-xl rounded-2xl satin-card p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-white/[0.08] pb-3">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                   Xatolar ustida mashq (Mistake Drill)
@@ -446,7 +583,7 @@ export function ProfileView({
                 type="button"
                 onClick={() => setDrillOpen(false)}
                 aria-label="Yopish"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -454,7 +591,7 @@ export function ProfileView({
 
             {isDrillFinished ? (
               <div className="py-6 text-center space-y-4">
-                <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500 dark:text-emerald-400" />
                 <div>
                   <h4 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
                     Mashq yakunlandi!
@@ -467,14 +604,14 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={startMistakeDrill}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="rounded-xl border border-slate-200 dark:border-white/[0.1] px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06]"
                   >
                     Qayta mashq qilish
                   </button>
                   <button
                     type="button"
                     onClick={() => setDrillOpen(false)}
-                    className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
+                    className="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold text-white"
                   >
                     Yopish
                   </button>
@@ -496,17 +633,17 @@ export function ProfileView({
                       const isCorrect = idx === currentDrill.shuffledCorrectIndex;
                       const isPicked = idx === drillSelected;
                       let cls =
-                        'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/50 hover:border-sky-400';
+                        'border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#080D1A] hover:border-sky-400';
                       if (answered) {
                         if (isCorrect) {
                           cls =
-                            'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100';
+                            'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-900 dark:text-emerald-100';
                         } else if (isPicked) {
                           cls =
-                            'border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100';
+                            'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-900 dark:text-rose-100';
                         } else {
                           cls =
-                            'border-slate-200 dark:border-slate-800 opacity-60';
+                            'border-slate-200 dark:border-white/[0.06] opacity-60';
                         }
                       }
 
@@ -518,15 +655,15 @@ export function ProfileView({
                           onClick={() => handleDrillSelect(idx)}
                           className={`w-full text-left flex items-center gap-3 rounded-xl border p-3.5 text-sm transition-colors ${cls}`}
                         >
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-white/[0.08] text-xs font-bold">
                             {LETTERS[idx]}
                           </span>
                           <span className="flex-1">{opt}</span>
                           {answered && isCorrect && (
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                            <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                           )}
                           {answered && isPicked && !isCorrect && (
-                            <XCircle className="h-4 w-4 text-rose-600 shrink-0" />
+                            <XCircle className="h-4 w-4 text-rose-500 shrink-0" />
                           )}
                         </button>
                       );
@@ -535,7 +672,7 @@ export function ProfileView({
 
                   {drillSelected !== null && (
                     <div className="space-y-3 pt-1">
-                      <p className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                      <p className="rounded-xl satin-subcard p-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                         <strong className="font-semibold">Izoh: </strong>
                         {currentDrill.mistake.explanation}
                       </p>
@@ -545,7 +682,7 @@ export function ProfileView({
                           setDrillIndex((i) => i + 1);
                           setDrillSelected(null);
                         }}
-                        className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700"
+                        className="w-full rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white"
                       >
                         {drillIndex + 1 < drillItems.length
                           ? 'Keyingi savol'

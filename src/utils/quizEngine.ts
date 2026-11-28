@@ -11,6 +11,7 @@ import {
   calculateStudentTotalScore,
   POINTS_PER_CORRECT,
 } from './scoring';
+import { summarizeStudentCheatLogs } from './cheatMonitor';
 
 export function shuffleArray<T>(items: readonly T[], rng: () => number = Math.random): T[] {
   const copy = [...items];
@@ -122,6 +123,8 @@ export function generateStudentsCsv(students: Student[], unitFilter?: number | '
     'Bajarilgan unitlar',
     'Oʻrtacha foiz',
     'Urinishlar soni',
+    'Chiqishlar soni',
+    'AI gumoni',
     'Oxirgi faollik',
   ];
 
@@ -133,6 +136,7 @@ export function generateStudentsCsv(students: Student[], unitFilter?: number | '
     const totalScore = calculateStudentTotalScore(relevantAttempts);
     const completed = calculateCompletedUnitsCount(relevantAttempts);
     const avgPct = calculateStudentAveragePercentage(relevantAttempts);
+    const cheatSummary = summarizeStudentCheatLogs(s, unitFilter);
     const lastActive = s.lastLoginAt
       ? new Date(s.lastLoginAt).toLocaleString('uz-UZ')
       : '-';
@@ -144,6 +148,12 @@ export function generateStudentsCsv(students: Student[], unitFilter?: number | '
       String(completed),
       `${avgPct}%`,
       String(relevantAttempts.length),
+      String(cheatSummary.totalExits),
+      cheatSummary.aiLevel === 'high'
+        ? `Ha (${cheatSummary.aiSuspectedCount})`
+        : cheatSummary.aiLevel === 'low'
+        ? 'Past'
+        : 'Yoʻq',
       lastActive,
     ];
   });

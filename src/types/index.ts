@@ -35,6 +35,34 @@ export interface WrongAnswerDetail {
   explanation: string;
 }
 
+export type RecommendationPriority = 'high' | 'medium' | 'low';
+
+export interface AiTopicRecommendation {
+  topic: string;
+  unitId?: number;
+  reason: string;
+  actionTip: string;
+  priority: RecommendationPriority;
+}
+
+export interface AiStudyRecommendation {
+  summary: string;
+  topicsToReview: AiTopicRecommendation[];
+  practiceFocus: string;
+  generatedAt: string;
+  model: string;
+}
+
+export type CheatEventType = 'fullscreen_exit' | 'tab_switch';
+
+export interface CheatEvent {
+  id: string;
+  unitId: number;
+  type: CheatEventType;
+  timestamp: string;
+  awaySeconds?: number;
+}
+
 export interface TestAttempt {
   id: string;
   studentId: string;
@@ -46,6 +74,9 @@ export interface TestAttempt {
   durationSeconds: number;
   createdAt: string;
   wrongAnswers: WrongAnswerDetail[];
+  cheatExits?: number;
+  aiSuspectedCount?: number;
+  aiRecommendation?: AiStudyRecommendation;
 }
 
 export interface Student {
@@ -56,12 +87,13 @@ export interface Student {
   createdAt: string;
   lastLoginAt: string;
   attempts: TestAttempt[];
+  cheatEvents?: CheatEvent[];
+  aiProfileSummary?: AiStudyRecommendation;
 }
 
 export interface AppSettings {
   timerMinutes: number; // 1..120, default 15
   teacherPassword: string; // default Jalolova@2026
-  cheaterUnlockCode: string; // default 2026Al1209.9
 }
 
 export interface DatabaseState {

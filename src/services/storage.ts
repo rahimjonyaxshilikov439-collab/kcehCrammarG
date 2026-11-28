@@ -1,4 +1,6 @@
 import type {
+  AiStudyRecommendation,
+  CheatEvent,
   ClassCode,
   DatabaseState,
   Student,
@@ -14,18 +16,10 @@ import {
 const DB_STORAGE_KEY = 'grammarcheck_db_v1';
 const CURRENT_STUDENT_KEY = 'grammarcheck_current_student_id';
 const THEME_KEY = 'grammarcheck_theme';
-const CHEATER_LOCK_KEY = 'grammarcheck_cheater_lock';
+const LEGACY_CHEATER_LOCK_KEY = 'grammarcheck_cheater_lock';
 
 const DEFAULT_TIMER_MINUTES = 15;
 const DEFAULT_TEACHER_PASSWORD = 'Jalolova@2026';
-const DEFAULT_CHEATER_CODE = '2026Al1209.9';
-
-export interface CheaterLockState {
-  locked: boolean;
-  studentId: string;
-  unitId: number;
-  lockedAt: string;
-}
 
 export interface BootstrapResult {
   students: Student[];
@@ -51,15 +45,19 @@ function readLocalDb(): DatabaseState {
         settings: {
           timerMinutes: DEFAULT_TIMER_MINUTES,
           teacherPassword: DEFAULT_TEACHER_PASSWORD,
-          cheaterUnlockCode: DEFAULT_CHEATER_CODE,
         },
       };
       localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(initial));
       return initial;
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
+    const rawStudents = Array.isArray(parsed.students) ? parsed.students : [];
     return {
-      students: Array.isArray(parsed.students) ? parsed.students : [],
+      students: rawStudents.map((s) => ({
+        ...s,
+        attempts: Array.isArray(s.attempts) ? s.attempts : [],
+        cheatEvents: Array.isArray(s.cheatEvents) ? s.cheatEvents : [],
+      })),
       settings: {
         timerMinutes:
           typeof parsed.settings?.timerMinutes === 'number' &&
@@ -72,11 +70,6 @@ function readLocalDb(): DatabaseState {
           parsed.settings.teacherPassword.length > 0
             ? parsed.settings.teacherPassword
             : DEFAULT_TEACHER_PASSWORD,
-        cheaterUnlockCode:
-          typeof parsed.settings?.cheaterUnlockCode === 'string' &&
-          parsed.settings.cheaterUnlockCode.length > 0
-            ? parsed.settings.cheaterUnlockCode
-            : DEFAULT_CHEATER_CODE,
       },
     };
   } catch {
@@ -85,7 +78,6 @@ function readLocalDb(): DatabaseState {
       settings: {
         timerMinutes: DEFAULT_TIMER_MINUTES,
         teacherPassword: DEFAULT_TEACHER_PASSWORD,
-        cheaterUnlockCode: DEFAULT_CHEATER_CODE,
       },
     };
   }
@@ -101,11 +93,12 @@ function writeLocalDb(db: DatabaseState): void {
 
 async function fetchApiJson<T>(
   url: string,
-  options?: RequestInit
+  options?: RequestInit,
+  timeoutMs = 3500
 ): Promise<{ ok: boolean; status: number; data?: T; networkUnavailable?: boolean }> {
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const response = await fetch(url, {
       ...options,
       headers: {
@@ -229,6 +222,7 @@ export async function loginStudent(
     createdAt: now,
     lastLoginAt: now,
     attempts: [],
+    cheatEvents: [],
   };
   local.students.push(created);
   writeLocalDb(local);
@@ -268,6 +262,87 @@ export async function submitTestAttempt(
   return student;
 }
 
+export async function updateStudentClassCode(
+  studentId: string,
+  classCode: ClassCode
+): Promise<{ ok: boolean; student?: Student; error?: string }> {
+  const res = await fetchApiJson<{ student?: Student; error?: string }>(
+    `/api/students/${encodeURIComponent(studentId)}/class`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ classCode }),
+    }
+  );
+
+  if (!res.networkUnavailable) {
+    if (res.ok && res.data?.student) {
+      mirrorStudentLocally(res.data.student);
+      return { ok: true, student: res.data.student };
+    }
+    return {
+      ok: false,
+      error: res.data?.error || 'Sinfni yangilab boʻlmadi.',
+    };
+  }
+
+  // Static fallback
+  const local = readLocalDb();
+  const student = local.students.find((s) => s.id === studentId);
+  if (!student) {
+    return { ok: false, error: 'Oʻquvchi topilmadi.' };
+  }
+  student.classCode = classCode;
+  student.lastLoginAt = new Date().toISOString();
+  writeLocalDb(local);
+  return { ok: true, student };
+}
+
+export async function recordCheatEvent(
+  studentId: string,
+  event: CheatEvent
+): Promise<Student | null> {
+  const res = await fetchApiJson<{ student: Student }>('/api/cheat-events', {
+    method: 'POST',
+    body: JSON.stringify({ studentId, event }),
+  });
+
+  if (res.ok && res.data?.student) {
+    const local = readLocalDb();
+    const idx = local.students.findIndex((s) => s.id === studentId);
+    if (idx >= 0) {
+      local.students[idx] = res.data.student;
+    } else {
+      local.students.push(res.data.student);
+    }
+    writeLocalDb(local);
+    return res.data.student;
+  }
+
+  const local = readLocalDb();
+  const student = local.students.find((s) => s.id === studentId);
+  if (!student) return null;
+  if (!Array.isArray(student.cheatEvents)) {
+    student.cheatEvents = [];
+  }
+  const existingIdx = student.cheatEvents.findIndex((e) => e.id === event.id);
+  if (existingIdx >= 0) {
+    const prev = student.cheatEvents[existingIdx];
+    student.cheatEvents[existingIdx] = {
+      ...prev,
+      type: event.type === 'tab_switch' ? 'tab_switch' : prev.type,
+      awaySeconds:
+        typeof event.awaySeconds === 'number'
+          ? Math.max(prev.awaySeconds ?? 0, event.awaySeconds)
+          : prev.awaySeconds,
+    };
+  } else {
+    student.cheatEvents.push(event);
+  }
+  student.lastLoginAt = new Date().toISOString();
+  writeLocalDb(local);
+  return student;
+}
+
 export async function verifyTeacherPassword(password: string): Promise<boolean> {
   const res = await fetchApiJson<{ ok: boolean }>('/api/teacher/login', {
     method: 'POST',
@@ -278,18 +353,6 @@ export async function verifyTeacherPassword(password: string): Promise<boolean> 
   }
   const local = readLocalDb();
   return password === local.settings.teacherPassword;
-}
-
-export async function verifyCheaterUnlockCode(code: string): Promise<boolean> {
-  const res = await fetchApiJson<{ ok: boolean }>('/api/cheater/verify', {
-    method: 'POST',
-    body: JSON.stringify({ code }),
-  });
-  if (!res.networkUnavailable) {
-    return Boolean(res.ok && res.data?.ok);
-  }
-  const local = readLocalDb();
-  return code.trim() === local.settings.cheaterUnlockCode;
 }
 
 export async function deleteStudentRecord(
@@ -387,37 +450,115 @@ export async function updateTeacherPasswordSetting(
   return { ok: true };
 }
 
-export async function updateCheaterCodeSetting(
-  teacherPassword: string,
-  newCode: string
-): Promise<{ ok: boolean; error?: string }> {
-  const res = await fetchApiJson<{ ok?: boolean; error?: string }>(
-    '/api/settings/cheater-code',
+export interface AiRecommendationResult {
+  ok: boolean;
+  recommendation?: AiStudyRecommendation;
+  student?: Student;
+  noMistakes?: boolean;
+  error?: string;
+  networkUnavailable?: boolean;
+}
+
+function mirrorStudentLocally(updatedStudent: Student): void {
+  const local = readLocalDb();
+  const idx = local.students.findIndex((s) => s.id === updatedStudent.id);
+  if (idx >= 0) {
+    local.students[idx] = updatedStudent;
+  } else {
+    local.students.push(updatedStudent);
+  }
+  writeLocalDb(local);
+}
+
+export async function requestAttemptAiRecommendation(
+  studentId: string,
+  attemptId: string,
+  forceRefresh = false
+): Promise<AiRecommendationResult> {
+  const res = await fetchApiJson<{
+    recommendation?: AiStudyRecommendation;
+    student?: Student;
+    noMistakes?: boolean;
+    error?: string;
+  }>(
+    '/api/ai/recommend-attempt',
     {
-      method: 'PUT',
-      body: JSON.stringify({ password: teacherPassword, newCode }),
-    }
+      method: 'POST',
+      body: JSON.stringify({ studentId, attemptId, forceRefresh }),
+    },
+    25000
   );
-  if (!res.networkUnavailable) {
-    if (res.ok) {
-      const local = readLocalDb();
-      local.settings.cheaterUnlockCode = newCode.trim();
-      writeLocalDb(local);
-      return { ok: true };
-    }
-    return { ok: false, error: res.data?.error || 'Kodni yangilab boʻlmadi.' };
+
+  if (res.networkUnavailable) {
+    return {
+      ok: false,
+      networkUnavailable: true,
+      error:
+        'AI tahlil xizmati hozircha server bilan bogʻlana olmadi (static rejimda yoki tarmoq uzilgan).',
+    };
   }
 
-  const local = readLocalDb();
-  if (teacherPassword !== local.settings.teacherPassword) {
-    return { ok: false, error: 'Oʻqituvchi paroli notoʻgʻri.' };
+  if (res.ok && res.data) {
+    if (res.data.student) {
+      mirrorStudentLocally(res.data.student);
+    }
+    return {
+      ok: true,
+      recommendation: res.data.recommendation,
+      student: res.data.student,
+      noMistakes: Boolean(res.data.noMistakes),
+    };
   }
-  if (newCode.trim().length < 4) {
-    return { ok: false, error: 'Cheater kodi kamida 4 ta belgidan iborat boʻlishi kerak.' };
+
+  return {
+    ok: false,
+    error: res.data?.error || 'AI tavsiyani olib boʻlmadi.',
+  };
+}
+
+export async function requestStudentAiRecommendation(
+  studentId: string,
+  forceRefresh = false
+): Promise<AiRecommendationResult> {
+  const res = await fetchApiJson<{
+    recommendation?: AiStudyRecommendation;
+    student?: Student;
+    noMistakes?: boolean;
+    error?: string;
+  }>(
+    '/api/ai/recommend-student',
+    {
+      method: 'POST',
+      body: JSON.stringify({ studentId, forceRefresh }),
+    },
+    25000
+  );
+
+  if (res.networkUnavailable) {
+    return {
+      ok: false,
+      networkUnavailable: true,
+      error:
+        'AI tahlil xizmati hozircha server bilan bogʻlana olmadi (static rejimda yoki tarmoq uzilgan).',
+    };
   }
-  local.settings.cheaterUnlockCode = newCode.trim();
-  writeLocalDb(local);
-  return { ok: true };
+
+  if (res.ok && res.data) {
+    if (res.data.student) {
+      mirrorStudentLocally(res.data.student);
+    }
+    return {
+      ok: true,
+      recommendation: res.data.recommendation,
+      student: res.data.student,
+      noMistakes: Boolean(res.data.noMistakes),
+    };
+  }
+
+  return {
+    ok: false,
+    error: res.data?.error || 'Umumiy AI tahlilini olib boʻlmadi.',
+  };
 }
 
 export function getSavedStudentId(): string | null {
@@ -443,9 +584,12 @@ export function saveCurrentStudentId(id: string | null): void {
 export function getSavedTheme(): 'light' | 'dark' {
   try {
     const val = localStorage.getItem(THEME_KEY);
-    return val === 'dark' ? 'dark' : 'light';
+    if (val === 'light' || val === 'dark') {
+      return val;
+    }
+    return 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
@@ -457,24 +601,9 @@ export function saveTheme(theme: 'light' | 'dark'): void {
   }
 }
 
-export function getCheaterLock(): CheaterLockState | null {
+export function clearLegacyCheaterLock(): void {
   try {
-    const raw = localStorage.getItem(CHEATER_LOCK_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CheaterLockState;
-    return parsed?.locked ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setCheaterLock(lock: CheaterLockState | null): void {
-  try {
-    if (lock && lock.locked) {
-      localStorage.setItem(CHEATER_LOCK_KEY, JSON.stringify(lock));
-    } else {
-      localStorage.removeItem(CHEATER_LOCK_KEY);
-    }
+    localStorage.removeItem(LEGACY_CHEATER_LOCK_KEY);
   } catch {
     // Ignore
   }

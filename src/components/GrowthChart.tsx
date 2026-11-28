@@ -11,7 +11,7 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
 
   if (ordered.length === 0) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400">
+      <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] bg-slate-50/50 dark:bg-[#090F1D]/60 text-sm text-slate-500 dark:text-slate-400">
         Hali grafik uchun test natijalari yoʻq
       </div>
     );
@@ -21,7 +21,7 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
   const height = 210;
   const padLeft = 40;
   const padRight = 24;
-  const padTop = 20;
+  const padTop = 22;
   const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
@@ -54,8 +54,14 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
       >
         <defs>
           <linearGradient id="growthAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#0284c7" stopOpacity="0.24" />
-            <stop offset="100%" stopColor="#0284c7" stopOpacity="0.02" />
+            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.22" />
+            <stop offset="65%" stopColor="#818cf8" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#0ea5e9" stopOpacity="0.0" />
+          </linearGradient>
+          <linearGradient id="growthLineGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#38bdf8" />
+            <stop offset="55%" stopColor="#60a5fa" />
+            <stop offset="100%" stopColor="#34d399" />
           </linearGradient>
         </defs>
 
@@ -70,7 +76,7 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
                 x2={width - padRight}
                 y2={y}
                 stroke="currentColor"
-                className="text-slate-200 dark:text-slate-800"
+                className="text-slate-200 dark:text-white/[0.08]"
                 strokeDasharray={tick === 0 ? undefined : '4 4'}
                 strokeWidth="1"
               />
@@ -92,7 +98,7 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
           <path
             d={linePath}
             fill="none"
-            stroke="#0284c7"
+            stroke="url(#growthLineGrad)"
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -106,7 +112,7 @@ export function GrowthChart({ attempts }: GrowthChartProps) {
               cx={p.x}
               cy={p.y}
               r={4.5}
-              className="fill-white dark:fill-slate-900 stroke-sky-600"
+              className="fill-white dark:fill-[#0D1424] stroke-sky-500 dark:stroke-sky-400"
               strokeWidth="2.5"
             />
             <text

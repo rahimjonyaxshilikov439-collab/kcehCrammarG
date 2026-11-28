@@ -10,7 +10,7 @@ import { UnitsView } from './components/UnitsView';
 import { UNITS } from './data/units';
 import {
   bootstrapData,
-  getCheaterLock,
+  clearLegacyCheaterLock,
   getSavedStudentId,
   getSavedTheme,
   loginStudent,
@@ -52,9 +52,10 @@ export default function App() {
     saveTheme(theme);
   }, [theme]);
 
-  // Initial data load & persistent Cheater Lock restoration
+  // Initial data load & cleanup of legacy cheater lock
   useEffect(() => {
     let mounted = true;
+    clearLegacyCheaterLock();
     async function init() {
       const data = await bootstrapData();
       if (!mounted) return;
@@ -66,14 +67,7 @@ export default function App() {
         ? data.students.find((s) => s.id === savedId) ?? null
         : null;
 
-      const cheaterLock = getCheaterLock();
-      if (cheaterLock?.locked) {
-        if (matchedStudent) {
-          setCurrentStudentId(matchedStudent.id);
-        }
-        setActiveUnitId(cheaterLock.unitId || 1);
-        setView('test');
-      } else if (matchedStudent) {
+      if (matchedStudent) {
         setCurrentStudentId(matchedStudent.id);
         setView('units');
       } else {
@@ -183,28 +177,14 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen app-canvas flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Yuklanmoqda...
       </div>
     );
   }
 
-  const effectiveStudent: Student | null =
-    currentStudent ??
-    (getCheaterLock()?.locked
-      ? {
-          id: getCheaterLock()!.studentId,
-          fullName: 'Oʻquvchi',
-          normalizedName: 'oquvchi',
-          classCode: '8-01',
-          createdAt: '',
-          lastLoginAt: '',
-          attempts: [],
-        }
-      : null);
-
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen app-canvas text-slate-900 dark:text-slate-100 transition-colors">
       {view !== 'test' && (
         <Header
           currentView={view}
@@ -250,15 +230,17 @@ export default function App() {
         />
       )}
 
-      {view === 'test' && effectiveStudent && (
+      {view === 'test' && currentStudent && (
         <TestRunner
-          key={`${activeUnit.id}-${effectiveStudent.id}`}
-          student={effectiveStudent}
+          key={`${activeUnit.id}-${currentStudent.id}`}
+          student={currentStudent}
           unit={activeUnit}
           timerMinutes={timerMinutes}
           onFinishAttempt={handleFinishAttempt}
-          onExitAfterCheaterUnlock={() => {
-            setView(currentStudent ? 'units' : 'login');
+          onCheatRecorded={(updatedStudent) => {
+            setStudents((prev) =>
+              prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
+            );
           }}
         />
       )}
@@ -274,6 +256,12 @@ export default function App() {
             setReturningBanner(false);
             setView('profile');
           }}
+          onRecommendationUpdated={(updatedStudent, updatedAttempt) => {
+            setStudents((prev) =>
+              prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
+            );
+            setLatestAttempt(updatedAttempt);
+          }}
         />
       )}
 
@@ -285,6 +273,11 @@ export default function App() {
           onGoToUnits={() => {
             setReturningBanner(false);
             setView('units');
+          }}
+          onClassUpdated={(updatedStudent) => {
+            setStudents((prev) =>
+              prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
+            );
           }}
         />
       )}
@@ -304,15 +297,17 @@ export default function App() {
       {/* Teacher Login Modal — strictly NO password hint */}
       {teacherModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Oʻqituvchi kirishi"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-sm rounded-2xl satin-card p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Lock className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                  <Lock className="h-4 w-4" />
+                </span>
                 <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                   Oʻqituvchi paneli
                 </h2>
@@ -321,7 +316,7 @@ export default function App() {
                 type="button"
                 onClick={() => setTeacherModalOpen(false)}
                 aria-label="Yopish"
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -341,7 +336,7 @@ export default function App() {
                   autoFocus
                   value={teacherPwdInput}
                   onChange={(e) => setTeacherPwdInput(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                  className="w-full rounded-xl border border-slate-300 dark:border-white/[0.12] bg-slate-50 dark:bg-[#080D1A] px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
                 />
               </div>
 
@@ -354,7 +349,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={teacherVerifying}
-                className="w-full rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60 transition-colors"
+                className="w-full rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60 transition-colors"
               >
                 {teacherVerifying ? 'Tekshirilmoqda...' : 'Kirish'}
               </button>

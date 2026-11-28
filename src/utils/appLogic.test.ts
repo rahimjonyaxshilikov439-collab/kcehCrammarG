@@ -27,6 +27,11 @@ import {
   gradeShuffledQuiz,
   prepareShuffledQuiz,
 } from './quizEngine';
+import {
+  classifyAiSuspicion,
+  getMonitoredCheatRows,
+  summarizeStudentCheatLogs,
+} from './cheatMonitor';
 import { UNITS } from '../data/units';
 import { ALL_QUESTIONS, QUESTION_MAP, QUESTIONS_BY_UNIT } from '../data/questions';
 import type { Student, TestAttempt } from '../types';
@@ -251,3 +256,177 @@ test('Book content integrity: 16 units, >= 30 unique questions per unit, valid s
 
   assert.equal(ALL_QUESTIONS.length >= 480, true);
 });
+
+import {
+  buildAttemptAiPrompt,
+  buildStudentAiPrompt,
+  collectSavedAttemptRecommendations,
+  parseAiRecommendationResponse,
+} from './aiRecommendation';
+
+test('Cheat monitor aggregates per-unit exits and detects AI/tab suspicion accurately', () => {
+  const cleanStudent: Student = {
+    id: 's_clean',
+    fullName: 'Madina Alimova',
+    normalizedName: 'madina alimova',
+    classCode: '8-01',
+    createdAt: '2026-01-01T10:00:00.000Z',
+    lastLoginAt: '2026-01-01T10:00:00.000Z',
+    attempts: [],
+    cheatEvents: [],
+  };
+  assert.equal(summarizeStudentCheatLogs(cleanStudent).totalExits, 0);
+  assert.equal(summarizeStudentCheatLogs(cleanStudent).aiLevel, 'none');
+
+  const suspectStudent: Student = {
+    id: 's_suspect',
+    fullName: 'Jasur Karimov',
+    normalizedName: 'jasur karimov',
+    classCode: '9-02',
+    createdAt: '2026-01-01T10:00:00.000Z',
+    lastLoginAt: '2026-01-01T10:15:00.000Z',
+    attempts: [],
+    cheatEvents: [
+      {
+        id: 'e1',
+        unitId: 3,
+        type: 'fullscreen_exit',
+        timestamp: '2026-01-01T10:05:00.000Z',
+        awaySeconds: 2,
+      },
+      {
+        id: 'e2',
+        unitId: 3,
+        type: 'tab_switch',
+        timestamp: '2026-01-01T10:07:00.000Z',
+        awaySeconds: 14,
+      },
+      {
+        id: 'e3',
+        unitId: 5,
+        type: 'fullscreen_exit',
+        timestamp: '2026-01-01T10:12:00.000Z',
+        awaySeconds: 1,
+      },
+    ],
+  };
+
+  const summary = summarizeStudentCheatLogs(suspectStudent);
+  assert.equal(summary.totalExits, 3);
+  assert.equal(summary.fullscreenExits, 2);
+  assert.equal(summary.tabSwitches, 1);
+  assert.equal(summary.aiLevel, 'high');
+  assert.equal(summary.byUnit.length, 2);
+  assert.equal(summary.byUnit[0].unitId, 3);
+  assert.equal(summary.byUnit[0].totalExits, 2);
+  assert.equal(summary.byUnit[0].aiLevel, 'high');
+  assert.equal(summary.byUnit[1].unitId, 5);
+  assert.equal(summary.byUnit[1].aiLevel, 'low');
+
+  const rows = getMonitoredCheatRows([cleanStudent, suspectStudent]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].student.id, 's_suspect');
+  assert.equal(rows[0].unitId, 3);
+  assert.equal(classifyAiSuspicion([]).aiLevel, 'none');
+
+  const csv = generateStudentsCsv([suspectStudent]);
+  assert.equal(csv.includes('Chiqishlar soni'), true);
+  assert.equal(csv.includes('AI gumoni'), true);
+});
+
+test('AI recommendation prompt builder, response parser, and attempt collector work accurately', () => {
+  const unit1 = UNITS[0];
+  const sampleWrong = [
+    {
+      questionId: 'u1-q5',
+      unitId: 1,
+      question: 'She ____ (know) the answer right now.',
+      options: ['knows', 'is knowing', 'has knowing', 'knew'] as [string, string, string, string],
+      selectedIndex: 1,
+      correctIndex: 0 as const,
+      explanation: 'Know holat feʼli boʻlib, Continuous zamonda ishlatilmaydi.',
+    },
+  ];
+
+  const attemptPrompt = buildAttemptAiPrompt({
+    studentName: 'Aziza Karimova',
+    unit: unit1,
+    percentage: 97,
+    wrongAnswers: sampleWrong,
+  });
+  assert.equal(attemptPrompt.includes('Present Forms'), true);
+  assert.equal(attemptPrompt.includes('State Verbs'), true);
+  assert.equal(attemptPrompt.includes('is knowing'), true);
+
+  const parsed = parseAiRecommendationResponse(
+    JSON.stringify({
+      summary: 'Umuman olganda yaxshi natija, biroq holat feʼllariga eʼtibor bering.',
+      topicsToReview: [
+        {
+          topic: 'State Verbs (Holat feʼllari)',
+          unitId: 1,
+          reason: 'Know feʼli Continuous shaklida tanlangan.',
+          actionTip: 'Know, believe, want kabi holat feʼllarini Present Simple bilan ishlating.',
+          priority: 'high',
+        },
+      ],
+      practiceFocus: 'Unit 1 dagi State Verbs mashqlarini qayta ishlang.',
+    }),
+    'gemini-4-hydrogen'
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.topicsToReview.length, 1);
+  assert.equal(parsed.topicsToReview[0].priority, 'high');
+  assert.equal(parsed.model, 'gemini-4-hydrogen');
+
+  assert.equal(parseAiRecommendationResponse('not-json', 'gemini-4-hydrogen'), null);
+
+  const studentWithRec: Student = {
+    id: 'stu_ai',
+    fullName: 'Aziza Karimova',
+    normalizedName: 'aziza karimova',
+    classCode: '8-01',
+    createdAt: '2026-01-01T10:00:00.000Z',
+    lastLoginAt: '2026-01-02T10:00:00.000Z',
+    attempts: [
+      {
+        id: 'att_old',
+        studentId: 'stu_ai',
+        unitId: 1,
+        score: 290,
+        correctCount: 29,
+        totalQuestions: 30,
+        percentage: 97,
+        durationSeconds: 300,
+        createdAt: '2026-01-01T10:00:00.000Z',
+        wrongAnswers: sampleWrong,
+        aiRecommendation: parsed!,
+      },
+      {
+        id: 'att_no_ai',
+        studentId: 'stu_ai',
+        unitId: 2,
+        score: 300,
+        correctCount: 30,
+        totalQuestions: 30,
+        percentage: 100,
+        durationSeconds: 250,
+        createdAt: '2026-01-02T10:00:00.000Z',
+        wrongAnswers: [],
+      },
+    ],
+  };
+
+  const saved = collectSavedAttemptRecommendations(studentWithRec);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].attempt.id, 'att_old');
+
+  const studentPrompt = buildStudentAiPrompt({
+    student: studentWithRec,
+    mistakes: sampleWrong,
+    units: UNITS,
+  });
+  assert.equal(studentPrompt.includes('Aziza Karimova'), true);
+  assert.equal(studentPrompt.includes('Unit 1'), true);
+});
+
